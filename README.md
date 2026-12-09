@@ -26,7 +26,7 @@ Options go after `--`:
 curl -fsSL https://raw.githubusercontent.com/ccccri/claude-desktop-anywhere/main/install.sh | bash -s -- --claude-md
 ```
 
-When it finishes, open **Claude (on claude)** from your application menu and sign in.
+When it finishes, open **Claude** from your application menu and sign in. That is the only new application you will see: no container launcher, no manager GUI.
 
 ## What you need
 
@@ -41,9 +41,9 @@ checksum and keeps it private in `~/.local/share/claude-desktop-anywhere/`.
 ## What the installer does
 
 1. Checks your system (CPU, container engine, distrobox).
-2. Creates a container named `claude` from `ubuntu:24.04`.
+2. Creates a container named `claude` from `ubuntu:24.04` (without a menu entry of its own).
 3. Inside it: adds Anthropic's apt repository, **verifies the signing key fingerprint** (it stops if it differs), installs `claude-desktop`.
-4. Exports the app to your application menu (`distrobox-export`), so it starts like any other app.
+4. Exports the app to your application menu (`distrobox-export`), named plainly "Claude", so it starts like any other app.
 5. Installs a user timer that updates the container 3 minutes after login and then daily. You get a notification only when
    the app was updated (close and reopen it) or when an update failed.
 
@@ -59,6 +59,7 @@ Nothing is installed on the host system itself: no `sudo`, no reboot, no layered
 | `--minimal` | Skip optional packages (168 instead of 416 packages). See "Minimal install" below. |
 | `--no-auto-update` | No update timer. |
 | `--no-export` | No application menu entry. |
+| `--private-distrobox` | Use the private distrobox copy the installer fetches, even if your system has distrobox. |
 | `--claude-md` | Add a short note to your Claude Code `CLAUDE.md` saying where Claude runs (see below). |
 | `--dry-run` | Show every step, change nothing. |
 | `--yes` | Do not ask for confirmation. |

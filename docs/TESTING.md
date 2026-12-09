@@ -24,11 +24,11 @@ claude-desktop-anywhere doctor
 claude-desktop-anywhere update            # must end with "Container is up to date"
 
 # 3. the menu entry must start the app, and the Code tab must open
-#    (a window of "Claude (on cda-test)")
+#    (a window of "Claude"; the menu must show no other new entry)
 
 # 4. remove everything and check nothing is left
 claude-desktop-anywhere uninstall --yes
-ls ~/.local/share/applications | grep cda-test     # nothing
+ls ~/.local/share/applications | grep cda-test     # nothing (also while installed, apart from the Claude entry)
 distrobox list | grep cda-test                     # nothing
 systemctl --user list-timers | grep claude-desktop-anywhere   # nothing
 ```

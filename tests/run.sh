@@ -40,14 +40,15 @@ check "unknown option fails"  bash -c "! '$PROG' install --dry-run --nope"
 
 # --- Dry run: shows every step, changes nothing -----------------------------------
 out=$("$PROG" install --dry-run --name probe --minimal --claude-md 2>&1)
-for s in "1/6" "6/6" "create --yes --name probe" "MINIMAL=1" "distrobox-export" "claude-desktop-anywhere-update.timer" "CLAUDE.md"; do
+for s in "1/6" "6/6" "create --yes --no-entry --name probe" "MINIMAL=1" "distrobox-export" "claude-desktop-anywhere-update.timer" "CLAUDE.md"; do
     if contains "$out" "$s"; then echo "ok   dry run mentions: $s"; else echo "FAIL dry run mentions: $s"; fail=1; fi
 done
 if [ -z "$(find "$HOME" -mindepth 1 -print -quit)" ]; then echo "ok   dry run created nothing"; else echo "FAIL dry run created files"; fail=1; fi
 
 # --- Regression: export by full path (by name distrobox-export finds nothing) --------
+check "export has no '(on box)' label" grep -qF -- '--export-label none' "$PROG"
 # shellcheck disable=SC2016  # $APP_ID is searched for literally, in the script's text
-check "export uses the full .desktop path" grep -qF 'distrobox-export --app "/usr/share/applications/$APP_ID.desktop"' "$PROG"
+check "export uses the full .desktop path" grep -qF -- '--app "/usr/share/applications/$APP_ID.desktop"' "$PROG"
 check "config is saved before the risky steps" bash -c "awk '/create_container\$/ {c=NR} /save_config  / && c && !s {s=NR} END {exit !(s && s>c)}' '$PROG'"
 
 # --- The pinned key fingerprint is what the docs say -----------------------------
