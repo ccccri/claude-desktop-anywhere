@@ -1,0 +1,7 @@
+{
+  "status_max_lines": 160,
+  "test_command": [
+    "bash",
+    "tests/run.sh"
+  ]
+}

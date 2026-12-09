@@ -1,0 +1,689 @@
+#!/usr/bin/env bash
+# claude-desktop-anywhere: run Anthropic's official Claude Desktop (Linux beta,
+# published for Debian/Ubuntu only) on any Linux distribution, inside a
+# distrobox container. Unofficial: not affiliated with or endorsed by Anthropic.
+#
+#   claude-desktop-anywhere install [options]
+#   claude-desktop-anywhere update | status | doctor | enter | claude-md | uninstall
+set -euo pipefail
+
+VERSION="0.1.0"
+PROG="claude-desktop-anywhere"
+
+# --- Facts about the upstream pieces. Change them here and nowhere else. -----
+KEY_URL="https://downloads.claude.ai/claude-desktop/key.asc"
+KEY_FPR="31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"   # Anthropic Claude Code Release Signing
+APT_URL="https://downloads.claude.ai/claude-desktop/apt/stable"
+DISTROBOX_VERSION="1.8.2.6"                          # used only when the host has no usable distrobox
+DISTROBOX_URL="https://github.com/89luca89/distrobox/archive/refs/tags/${DISTROBOX_VERSION}.tar.gz"
+DISTROBOX_SHA256="693c85f44720f9c2be8691141eaa1dc2773ee37e63ae02fff8b838dcf54c413e"
+MIN_DISTROBOX="1.7.0"
+DEFAULT_NAME="claude"
+DEFAULT_IMAGE="docker.io/library/ubuntu:24.04"
+
+# --- Where things live ---------------------------------------------------------
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+CONF_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+DATA_DIR="$DATA_HOME/$PROG"
+CONF_DIR="$CONF_HOME/$PROG"
+CONF_FILE="$CONF_DIR/config"
+BIN_DIR="$HOME/.local/bin"
+UNIT_DIR="$CONF_HOME/systemd/user"
+APPS_DIR="$DATA_HOME/applications"
+UNIT_NAME="$PROG-update"
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+
+# --- Settings (overridden by the config file and by options) ---------------
+NAME="$DEFAULT_NAME"
+IMAGE="$DEFAULT_IMAGE"
+DBX=""
+APP_ID=""
+AUTO_UPDATE=1
+CLAUDE_MD=0
+MINIMAL=0
+EXPORT=1
+DEB=""
+YES=0
+DRY_RUN=0
+ENGINE=""
+PURGE=0
+NOTIFY=0
+
+# --- Output helpers --------------------------------------------------------------
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    B=$'\e[1m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; N=$'\e[0m'
+else
+    B=""; G=""; Y=""; R=""; N=""
+fi
+say()  { printf '%s\n' "$*"; }
+step() { printf '\n%s==> %s%s\n' "$B" "$*" "$N"; }
+ok()   { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
+note() { printf '    %s\n' "$*"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$N" "$*" >&2; }
+die()  { printf '%s✗ %s%s\n' "$R" "$*" "$N" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# Reads one field of /etc/os-release without sourcing it (it defines NAME, which is ours too).
+os_field() { sed -n "s/^$1=//p" /etc/os-release 2>/dev/null | head -n 1 | tr -d "\"'"; }
+os_pretty() { local p; p=$(os_field PRETTY_NAME); printf '%s' "${p:-Linux}"; }
+
+run() {
+    if [ "$DRY_RUN" = 1 ]; then printf '  + %s\n' "$*"; else "$@"; fi
+}
+
+confirm() {
+    [ "$YES" = 1 ] && return 0
+    if ! { : </dev/tty; } 2>/dev/null; then
+        die "This needs a confirmation but there is no terminal. Run it again with --yes."
+    fi
+    printf '%s [y/N] ' "$1" >/dev/tty
+    local reply
+    read -r reply </dev/tty
+    case "$reply" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+
+usage() {
+    cat <<EOF
+$PROG $VERSION: run Anthropic's official Claude Desktop (Linux beta) on any Linux,
+inside a distrobox container. Unofficial; not affiliated with Anthropic.
+
+Usage: $PROG <command> [options]
+
+Commands:
+  install     Create the container, install Claude Desktop in it, add it to the
+              app menu and set up automatic updates (default command).
+  update      Update the container (Claude Desktop included) now.
+  status      Show what is installed and when the next update runs.
+  doctor      Check the setup and explain what looks wrong.
+  enter       Open a shell inside the container.
+  claude-md   Add (or --remove) a short note about the container to your Claude
+              Code global CLAUDE.md, so Claude knows where it runs.
+  uninstall   Remove the container, the menu entry and the auto-updates.
+              --purge also deletes the app's own data (sign-in, settings).
+  help        This text.
+
+Options for install:
+  --name NAME         Container name (default: $DEFAULT_NAME).
+  --image IMAGE       Container image, must be Debian/Ubuntu based
+                      (default: $DEFAULT_IMAGE).
+  --deb FILE          Install this .deb instead of using Anthropic's apt repository.
+                      Claude Desktop itself is then not updated automatically.
+  --minimal           Skip optional packages (about a third smaller). The VM-based
+                      "Cowork" feature is not available without them.
+  --no-auto-update    Do not set up the daily update timer.
+  --no-export         Do not add the app to the application menu.
+  --claude-md         Also add the "where am I" note to your Claude Code CLAUDE.md.
+  --yes, -y           Do not ask for confirmation.
+  --dry-run           Print what would be done, change nothing.
+
+More: https://github.com/ccccri/claude-desktop-anywhere
+EOF
+}
+
+# --- Config file ------------------------------------------------------------------
+save_config() {
+    [ "$DRY_RUN" = 1 ] && return 0
+    mkdir -p "$CONF_DIR"
+    {
+        printf 'NAME=%s\n' "$NAME"
+        printf 'IMAGE=%s\n' "$IMAGE"
+        printf 'DBX=%s\n' "$DBX"
+        printf 'APP_ID=%s\n' "$APP_ID"
+        printf 'AUTO_UPDATE=%s\n' "$AUTO_UPDATE"
+        printf 'CLAUDE_MD=%s\n' "$CLAUDE_MD"
+        printf 'MINIMAL=%s\n' "$MINIMAL"
+    } >"$CONF_FILE"
+}
+
+load_config() {
+    [ -r "$CONF_FILE" ] || return 1
+    local k v
+    while IFS='=' read -r k v; do
+        case "$k" in
+            NAME|IMAGE|DBX|APP_ID|AUTO_UPDATE|CLAUDE_MD|MINIMAL) printf -v "$k" '%s' "$v" ;;
+        esac
+    done <"$CONF_FILE"
+}
+
+# --- Option parsing -------------------------------------------------------------
+parse_options() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --name)            [ $# -ge 2 ] || die "--name needs a value"; NAME=$2; shift 2 ;;
+            --name=*)          NAME=${1#*=}; shift ;;
+            --image)           [ $# -ge 2 ] || die "--image needs a value"; IMAGE=$2; shift 2 ;;
+            --image=*)         IMAGE=${1#*=}; shift ;;
+            --deb)             [ $# -ge 2 ] || die "--deb needs a file"; DEB=$2; shift 2 ;;
+            --deb=*)           DEB=${1#*=}; shift ;;
+            --minimal)         MINIMAL=1; shift ;;
+            --no-auto-update)  AUTO_UPDATE=0; shift ;;
+            --no-export)       EXPORT=0; shift ;;
+            --claude-md)       CLAUDE_MD=1; shift ;;
+            --remove)          CLAUDE_MD_REMOVE=1; shift ;;
+            --purge)           PURGE=1; shift ;;
+            --notify)          NOTIFY=1; shift ;;
+            --yes|-y)          YES=1; shift ;;
+            --dry-run)         DRY_RUN=1; shift ;;
+            -h|--help)         usage; exit 0 ;;
+            *)                 die "Unknown option: $1 (see: $PROG help)" ;;
+        esac
+    done
+    case "$NAME" in
+        ""|*[!A-Za-z0-9_.-]*) die "Invalid container name: '$NAME' (letters, digits, . _ - only)" ;;
+    esac
+}
+CLAUDE_MD_REMOVE=0
+
+# --- Host checks --------------------------------------------------------------------
+engine_hint() {
+    local id like ostree=0
+    id=$(os_field ID); like=$(os_field ID_LIKE)
+    [ -e /run/ostree-booted ] && ostree=1
+    note "Install podman with your package manager, then run this again:"
+    case " $id $like " in
+        *" fedora "*|*" rhel "*)
+            if [ "$ostree" = 1 ]; then
+                note "  rpm-ostree install podman    (then restart; Fedora Atomic desktops normally ship it)"
+            else
+                note "  sudo dnf install podman"
+            fi ;;
+        *" debian "*|*" ubuntu "*) note "  sudo apt install podman" ;;
+        *" arch "*)                note "  sudo pacman -S podman" ;;
+        *" suse "*|*" opensuse "*) note "  sudo zypper install podman" ;;
+        *" alpine "*)              note "  sudo apk add podman" ;;
+        *" void "*)                note "  sudo xbps-install podman" ;;
+        *)                         note "  (Docker also works.)" ;;
+    esac
+}
+
+preflight() {
+    [ "$(id -u)" -ne 0 ] || die "Do not run this as root or with sudo. It installs for your user; sudo is used only inside the container."
+    if [ -e /run/.containerenv ] || [ -n "${CONTAINER_ID:-}" ]; then
+        die "This looks like a container. Run $PROG on your host system, in a normal terminal."
+    fi
+    case "$(uname -m)" in
+        x86_64|aarch64|arm64) ;;
+        *) die "Unsupported CPU architecture: $(uname -m). Anthropic publishes x86_64 and arm64 builds." ;;
+    esac
+    [ -n "${HOME:-}" ] && [ -d "$HOME" ] || die "HOME is not set to a directory."
+    ok "Host: $(os_pretty) ($(uname -m))"
+}
+
+find_engine() {
+    if have podman; then
+        podman info >/dev/null 2>&1 || die "podman is installed but 'podman info' fails. Fix that first (try running 'podman info' to see why)."
+        ENGINE=podman
+        ok "Container engine: podman"
+    elif have docker; then
+        docker info >/dev/null 2>&1 || die "docker is installed but 'docker info' fails (is the daemon running, and is your user in the docker group?)."
+        ENGINE=docker
+        ok "Container engine: docker"
+    else
+        warn "No container engine found (podman or docker)."
+        engine_hint
+        exit 1
+    fi
+}
+
+version_ge() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$2" ]; }
+
+dbx_version() { "$1" version 2>/dev/null | awk '/^distrobox:/ {print $2; exit}'; }
+
+install_distrobox() {
+    have curl || die "curl is needed to fetch distrobox. Install curl and try again."
+    have tar || die "tar is needed to unpack distrobox."
+    have sha256sum || die "sha256sum is needed to verify the download."
+    local tmp
+    tmp=$(mktemp -d)
+    say "  fetching distrobox $DISTROBOX_VERSION (checksum pinned in this script)"
+    curl -fsSL -o "$tmp/distrobox.tar.gz" "$DISTROBOX_URL"
+    printf '%s  %s\n' "$DISTROBOX_SHA256" "$tmp/distrobox.tar.gz" | sha256sum -c - >/dev/null 2>&1 \
+        || { rm -rf "$tmp"; die "The distrobox download does not match its pinned checksum. Not installing it."; }
+    tar -xzf "$tmp/distrobox.tar.gz" -C "$tmp"
+    (cd "$tmp/distrobox-$DISTROBOX_VERSION" && ./install --prefix "$DATA_DIR/distrobox" >/dev/null)
+    rm -rf "$tmp"
+}
+
+find_distrobox() {
+    local sys ver
+    if [ -x "$DATA_DIR/distrobox/bin/distrobox" ]; then
+        DBX="$DATA_DIR/distrobox/bin/distrobox"
+        ok "distrobox: $DBX (installed by $PROG)"
+    elif sys=$(command -v distrobox) && ver=$(dbx_version "$sys") && [ -n "$ver" ] && version_ge "$ver" "$MIN_DISTROBOX"; then
+        DBX="$sys"
+        ok "distrobox: $DBX ($ver)"
+    else
+        [ -n "${sys:-}" ] && warn "The distrobox on this system is older than $MIN_DISTROBOX; using a private copy."
+        if [ "$DRY_RUN" = 1 ]; then
+            note "+ install distrobox $DISTROBOX_VERSION into $DATA_DIR/distrobox"
+            DBX="$DATA_DIR/distrobox/bin/distrobox"
+        else
+            install_distrobox
+            DBX="$DATA_DIR/distrobox/bin/distrobox"
+            ok "distrobox $DISTROBOX_VERSION installed in $DATA_DIR/distrobox"
+        fi
+    fi
+}
+
+# For commands that run after install: keep the distrobox from the config, else look in PATH, else leave it empty.
+use_known_distrobox() {
+    if [ -n "$DBX" ] && [ -x "$DBX" ]; then return 0; fi
+    DBX=""
+    if have distrobox; then DBX=$(command -v distrobox); fi
+}
+
+# --- Container helpers --------------------------------------------------------------
+container_exists() {
+    "$DBX" list --no-color 2>/dev/null \
+        | awk -F'|' 'NR > 1 { gsub(/^ +| +$/, "", $2); print $2 }' | grep -Fxq -- "$NAME"
+}
+
+in_box() { "$DBX" enter -T -n "$NAME" -- "$@"; }
+
+# shellcheck disable=SC2016  # ${Version} is dpkg-query's own format, not ours
+box_version() { in_box dpkg-query -W -f='${Version}' claude-desktop 2>/dev/null || true; }
+
+need_install() {
+    load_config || die "Nothing is installed yet (no $CONF_FILE). Run: $PROG install"
+    [ -n "$DBX" ] && [ -x "$DBX" ] || find_distrobox
+    container_exists || die "The container '$NAME' does not exist any more. Run: $PROG install"
+}
+
+notify() {
+    have notify-send || return 0
+    notify-send -a "Claude Desktop" -i system-software-update "$1" "$2" || true
+}
+
+# --- Installation steps ------------------------------------------------------------
+self_install() {
+    [ "$ROOT" = "$DATA_DIR/src" ] && return 0
+    run mkdir -p "$DATA_DIR" "$BIN_DIR"
+    if [ "$DRY_RUN" = 1 ]; then
+        note "+ copy $PROG to $DATA_DIR/src and link it as $BIN_DIR/$PROG"
+        return 0
+    fi
+    rm -rf "$DATA_DIR/src.new"
+    mkdir -p "$DATA_DIR/src.new"
+    cp -a "$ROOT/bin" "$ROOT/libexec" "$DATA_DIR/src.new/"
+    rm -rf "$DATA_DIR/src"
+    mv "$DATA_DIR/src.new" "$DATA_DIR/src"
+    ln -sfn "$DATA_DIR/src/bin/$PROG" "$BIN_DIR/$PROG"
+    ok "Installed the $PROG command: $BIN_DIR/$PROG"
+    case ":$PATH:" in *":$BIN_DIR:"*) ;; *) note "($BIN_DIR is not in your PATH; use the full path or add it.)" ;; esac
+}
+
+# Starting a container runs distrobox's own set-up (apt inside the box). That fails when the
+# distribution's mirror is briefly out of sync ("Mirror sync in progress?"), so try a few times.
+#
+# Seen for real (2026-12-09): security.ubuntu.com answered 404 for one package on IPv6 only, which
+# made every new Ubuntu container fail on dual-stack networks. After the first failure we drop an
+# apt setting into the stopped container that makes apt use IPv4; inner-install.sh removes it again.
+force_ipv4_in_box() {
+    local f="$DATA_DIR/force-ipv4.conf"
+    printf 'Acquire::ForceIPv4 "true";\n' >"$f"
+    "$ENGINE" cp "$f" "$NAME:/etc/apt/apt.conf.d/99-cda-force-ipv4" >/dev/null 2>&1 || true
+}
+
+# Waits until distrobox's set-up inside the box has finished or the box has stopped (up to 5 minutes),
+# so that a retry does not collide with a set-up that is still running.
+wait_for_box_setup() {
+    local t=0
+    [ -n "$ENGINE" ] || return 0
+    while [ "$t" -lt 300 ]; do
+        if "$ENGINE" logs "$NAME" 2>&1 | grep -q '^container_setup_done'; then return 0; fi
+        [ "$("$ENGINE" inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ] || return 0
+        sleep 5
+        t=$((t + 5))
+    done
+}
+
+start_container() {
+    local i
+    for i in 1 2 3 4; do
+        if run "$DBX" enter -T -n "$NAME" -- true; then return 0; fi
+        [ "$i" -lt 4 ] || break
+        if [ "$i" = 1 ] && [ -n "$ENGINE" ]; then
+            warn "The container did not start. Retrying with IPv4 only (a package mirror may be broken on IPv6)..."
+            force_ipv4_in_box
+        else
+            warn "The container did not start (a package mirror may be briefly out of sync). Trying again ($i/4)..."
+        fi
+        wait_for_box_setup
+        sleep 5
+    done
+    die "The container '$NAME' could not be started. Run '$DBX enter -n $NAME' to see why."
+}
+
+create_container() {
+    if [ "$DRY_RUN" = 0 ] && container_exists; then
+        ok "Container '$NAME' already exists; reusing it"
+    else
+        say "  creating '$NAME' from $IMAGE (the first run downloads the image)"
+        run "$DBX" create --yes --name "$NAME" --image "$IMAGE"
+    fi
+    say "  starting it (the first time takes a minute or so)"
+    start_container
+    [ "$DRY_RUN" = 1 ] || ok "Container '$NAME' is ready"
+}
+
+install_in_container() {
+    local deb_path=""
+    if [ -n "$DEB" ]; then
+        [ -r "$DEB" ] || die "Cannot read the .deb file: $DEB"
+        run mkdir -p "$DATA_DIR/deb"
+        deb_path="$DATA_DIR/deb/$(basename "$DEB")"
+        run cp -f "$DEB" "$deb_path"
+    fi
+    say "  installing Claude Desktop (signature of Anthropic's key is checked before anything is installed)"
+    run "$DBX" enter -T -n "$NAME" -- sudo env \
+        KEY_URL="$KEY_URL" KEY_FPR="$KEY_FPR" APT_URL="$APT_URL" MINIMAL="$MINIMAL" DEB="$deb_path" \
+        bash "$DATA_DIR/src/libexec/inner-install.sh"
+    [ "$DRY_RUN" = 1 ] && return 0
+    local ver
+    ver=$(box_version)
+    [ -n "$ver" ] || die "claude-desktop does not seem to be installed in the container. Scroll up for the reason."
+    ok "Claude Desktop $ver is installed in '$NAME'"
+}
+
+export_app() {
+    [ "$EXPORT" = 1 ] || { note "Skipping the app menu entry (--no-export)."; return 0; }
+    if [ "$DRY_RUN" = 1 ]; then
+        note "+ distrobox-export --app <the .desktop file of claude-desktop> (inside '$NAME')"
+        return 0
+    fi
+    APP_ID=$(in_box sh -c 'dpkg -L claude-desktop 2>/dev/null | sed -n "s|^/usr/share/applications/\(.*\)\.desktop\$|\1|p" | head -n 1')
+    [ -n "$APP_ID" ] || die "Could not find the .desktop file of claude-desktop inside the container."
+    # By path: `--app NAME` does not find com.anthropic.Claude.desktop (tried: "cannot find any desktop files").
+    in_box env DISTROBOX_ENTER_PATH="$(dirname "$DBX")/distrobox-enter" \
+        distrobox-export --app "/usr/share/applications/$APP_ID.desktop" >/dev/null
+    have update-desktop-database && update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+    if [ -e "$APPS_DIR/$NAME-$APP_ID.desktop" ]; then
+        ok "Added to your application menu: look for 'Claude (on $NAME)'"
+    else
+        warn "The menu entry was not found where expected ($APPS_DIR/$NAME-$APP_ID.desktop). Run: $PROG doctor"
+    fi
+}
+
+systemd_user_ok() { have systemctl && systemctl --user show-environment >/dev/null 2>&1; }
+
+setup_timer() {
+    [ "$AUTO_UPDATE" = 1 ] || { note "Skipping automatic updates (--no-auto-update). Run '$PROG update' yourself now and then."; return 0; }
+    if [ "$DRY_RUN" = 1 ]; then
+        note "+ write $UNIT_DIR/$UNIT_NAME.service and .timer; systemctl --user enable --now $UNIT_NAME.timer"
+        return 0
+    fi
+    if ! systemd_user_ok; then
+        warn "No systemd user session here, so no automatic updates were set up. Run '$PROG update' yourself now and then."
+        AUTO_UPDATE=0
+        return 0
+    fi
+    mkdir -p "$UNIT_DIR"
+    cat >"$UNIT_DIR/$UNIT_NAME.service" <<EOF
+[Unit]
+Description=Update the Claude Desktop container ($PROG)
+
+[Service]
+Type=oneshot
+ExecStart=$BIN_DIR/$PROG update --notify
+Nice=10
+TimeoutStartSec=30min
+EOF
+    cat >"$UNIT_DIR/$UNIT_NAME.timer" <<EOF
+[Unit]
+Description=Update the Claude Desktop container after login and once a day ($PROG)
+
+[Timer]
+OnStartupSec=3min
+OnUnitActiveSec=1d
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+    systemctl --user daemon-reload
+    systemctl --user enable --now "$UNIT_NAME.timer" >/dev/null 2>&1
+    ok "Automatic updates: 3 minutes after login, then daily. You are only notified if the app was updated or something failed."
+}
+
+# --- CLAUDE.md note ---------------------------------------------------------------
+MD_BEGIN="<!-- $PROG:begin -->"
+MD_END="<!-- $PROG:end -->"
+
+claude_md_file() { printf '%s/CLAUDE.md' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; }
+
+claude_md_strip() {
+    # prints the file without our block
+    awk -v b="$MD_BEGIN" -v e="$MD_END" '
+        $0 == b { skip = 1; next }
+        $0 == e { skip = 0; next }
+        !skip   { print }
+    ' "$1"
+}
+
+claude_md_add() {
+    local f host tmp
+    f=$(claude_md_file)
+    host=$(os_pretty)
+    if [ "$DRY_RUN" = 1 ]; then note "+ add the note to $f"; return 0; fi
+    mkdir -p "$(dirname "$f")"
+    tmp=$(mktemp)
+    if [ -f "$f" ]; then claude_md_strip "$f" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' >"$tmp"; fi
+    local had_text=0
+    [ -s "$tmp" ] && had_text=1
+    # shellcheck disable=SC2016  # the backticks are Markdown, not command substitution
+    {
+        [ "$had_text" = 1 ] && printf '\n'
+        printf '%s\n' "$MD_BEGIN"
+        printf '## Environment: Claude Desktop runs in a distrobox container (added by %s)\n\n' "$PROG"
+        printf -- '- Host system: %s. The Claude Desktop app runs inside the distrobox container "%s". A `claude` CLI in a normal terminal runs directly on the host.\n' "$host" "$NAME"
+        printf -- '- Where am I? If `$CONTAINER_ID` is set or `/run/.containerenv` exists, you are in the container; otherwise on the host.\n'
+        printf -- '- In the container, anything about the machine itself (the host package manager, flatpak, systemctl, podman, drivers, hardware) must run on the host: `distrobox-host-exec <command>`. `apt` only changes the container.\n'
+        printf -- '- The home directory is shared with the host: editing or deleting files there does it on the host too.\n'
+        printf -- '- Ask before using sudo on the host or changing the system.\n'
+        printf '%s\n' "$MD_END"
+    } >>"$tmp"
+    cat "$tmp" >"$f"
+    rm -f "$tmp"
+    ok "Added the note to $f"
+}
+
+claude_md_remove() {
+    local f tmp
+    f=$(claude_md_file)
+    if ! { [ -f "$f" ] && grep -qxF "$MD_BEGIN" "$f"; }; then
+        note "No note of ours in $f."
+        return 0
+    fi
+    tmp=$(mktemp)
+    claude_md_strip "$f" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' >"$tmp"
+    cat "$tmp" >"$f"
+    rm -f "$tmp"
+    ok "Removed the note from $f"
+}
+
+# --- Commands -------------------------------------------------------------------
+cmd_install() {
+    parse_options "$@"
+    [ "$DRY_RUN" = 1 ] && say "(dry run: nothing is changed)"
+    step "1/6 Checking this system"
+    preflight
+    find_engine
+    find_distrobox
+    step "2/6 Installing the $PROG command"
+    self_install
+    step "3/6 Creating the container '$NAME'"
+    create_container
+    save_config      # early, so that even a failed install can be removed with "uninstall"
+    step "4/6 Installing Claude Desktop in it"
+    install_in_container
+    step "5/6 Adding it to your application menu"
+    export_app
+    step "6/6 Automatic updates"
+    setup_timer
+    if [ "$CLAUDE_MD" = 1 ]; then
+        step "Telling Claude Code where it runs"
+        claude_md_add
+    fi
+    save_config
+    [ "$DRY_RUN" = 1 ] && { say; say "Dry run finished."; return 0; }
+    say
+    printf '%sDone.%s Open "Claude (on %s)" from your application menu and sign in.\n' "$B" "$N" "$NAME"
+    say "Check the setup any time with: $PROG doctor"
+}
+
+cmd_update() {
+    parse_options "$@"
+    need_install
+    local before after i tries=1
+    [ "$NOTIFY" = 1 ] && tries=3
+    before=$(box_version)
+    for ((i = 1; i <= tries; i++)); do
+        if in_box sudo bash "$DATA_DIR/src/libexec/inner-update.sh"; then
+            after=$(box_version)
+            ok "Container is up to date (Claude Desktop ${after:-unknown})"
+            if [ -n "$before" ] && [ -n "$after" ] && [ "$before" != "$after" ]; then
+                notify "Claude Desktop updated to $after" "Close and reopen the app to use the new version."
+            fi
+            return 0
+        fi
+        # The network may not be up yet right after login.
+        [ "$i" -lt "$tries" ] && sleep 120
+    done
+    notify "Claude Desktop update failed" "Run '$PROG update' in a terminal to see why."
+    return 1
+}
+
+cmd_status() {
+    parse_options "$@"
+    load_config || { say "Not installed. Run: $PROG install"; return 0; }
+    use_known_distrobox
+    say "container : $NAME ($IMAGE)"
+    if [ -n "$DBX" ] && container_exists; then
+        say "state     : exists"
+        say "installed : $(box_version | sed 's/^$/not installed/')"
+        say "candidate : $(in_box sh -c "apt-cache policy claude-desktop 2>/dev/null | sed -n 's/^ *Candidate: //p'" || true)"
+    else
+        say "state     : MISSING (run: $PROG install)"
+    fi
+    say "app menu  : $([ -e "$APPS_DIR/$NAME-$APP_ID.desktop" ] && echo yes || echo no)"
+    if systemd_user_ok; then
+        say "updates   : $(systemctl --user is-enabled "$UNIT_NAME.timer" 2>/dev/null || echo off)"
+        systemctl --user list-timers "$UNIT_NAME.timer" --no-pager 2>/dev/null | sed -n '1,2p' | sed 's/^/            /'
+    fi
+}
+
+cmd_doctor() {
+    parse_options "$@"
+    local bad=0
+    pass() { ok "$*"; }
+    fail() { printf '  %s✗%s %s\n' "$R" "$N" "$*"; bad=1; }
+    load_config || true
+    step "Host"
+    pass "$(os_pretty), session: ${XDG_SESSION_TYPE:-unknown}"
+    if have podman && podman info >/dev/null 2>&1; then pass "podman works"
+    elif have docker && docker info >/dev/null 2>&1; then pass "docker works"
+    else fail "no working podman or docker"; fi
+    use_known_distrobox
+    if [ -n "$DBX" ]; then pass "distrobox: $DBX ($(dbx_version "$DBX"))"; else fail "distrobox not found"; fi
+    local free
+    free=$(df -Pk "$HOME" | awk 'NR==2 {printf "%d", $4/1048576}')
+    if [ "${free:-0}" -ge 4 ]; then pass "free space in your home: ${free} GB"; else fail "only ${free} GB free in your home (Claude Desktop's container needs about 3 GB)"; fi
+    step "Container '$NAME'"
+    if [ -n "$DBX" ] && container_exists; then
+        pass "exists"
+        local ver
+        ver=$(box_version)
+        if [ -n "$ver" ]; then pass "Claude Desktop $ver installed"; else fail "claude-desktop is not installed in it (run: $PROG install)"; fi
+        if in_box sh -c 'ldd /usr/lib/claude-desktop/claude-desktop 2>/dev/null | grep -q "not found"'; then
+            fail "some libraries of the app are missing in the container (try: $PROG install, without --minimal)"
+        else
+            pass "no missing libraries"
+        fi
+    else
+        fail "the container does not exist (run: $PROG install)"
+    fi
+    step "Desktop integration"
+    if [ -n "$APP_ID" ] && [ -e "$APPS_DIR/$NAME-$APP_ID.desktop" ]; then pass "application menu entry present"
+    else fail "no application menu entry (run: $PROG install)"; fi
+    if have busctl && busctl --user status org.freedesktop.secrets >/dev/null 2>&1; then
+        pass "a keyring service is running (the app can remember your sign-in)"
+    else
+        warn "no keyring service found on your session bus: Claude may ask you to sign in at every start. On KDE enable KWallet, on GNOME the keyring is on by default."
+    fi
+    if systemd_user_ok && systemctl --user is-enabled "$UNIT_NAME.timer" >/dev/null 2>&1; then pass "automatic updates are on"
+    else note "automatic updates are off (that is fine if you chose --no-auto-update)"; fi
+    say
+    if [ "$bad" = 0 ]; then say "No problems found."; else say "Some checks failed."; return 1; fi
+}
+
+cmd_enter() {
+    load_config || true
+    use_known_distrobox
+    [ -n "$DBX" ] || die "distrobox not found"
+    exec "$DBX" enter -n "$NAME"
+}
+
+cmd_claude_md() {
+    parse_options "$@"
+    load_config || true
+    if [ "$CLAUDE_MD_REMOVE" = 1 ]; then claude_md_remove; else claude_md_add; fi
+}
+
+cmd_uninstall() {
+    parse_options "$@"
+    load_config || warn "No config found; using the default name '$NAME'."
+    use_known_distrobox
+    say "This removes: the container '$NAME', its menu entry, the update timer and the $PROG command."
+    say "It does not touch your files, your Claude Code chats (~/.claude) or the app's own data (use --purge for that)."
+    confirm "Continue?" || { say "Cancelled."; return 0; }
+
+    if systemd_user_ok; then
+        systemctl --user disable --now "$UNIT_NAME.timer" >/dev/null 2>&1 || true
+    fi
+    rm -f "$UNIT_DIR/$UNIT_NAME.service" "$UNIT_DIR/$UNIT_NAME.timer"
+    systemd_user_ok && systemctl --user daemon-reload || true
+    ok "Automatic updates removed"
+
+    if [ -n "$DBX" ] && container_exists; then
+        if [ -n "$APP_ID" ]; then
+            in_box env DISTROBOX_ENTER_PATH="$(dirname "$DBX")/distrobox-enter" \
+                distrobox-export --app "/usr/share/applications/$APP_ID.desktop" --delete >/dev/null 2>&1 || true
+        fi
+        "$DBX" rm --force --yes "$NAME" >/dev/null 2>&1 || "$DBX" rm --force "$NAME" </dev/null
+        ok "Container '$NAME' removed"
+    else
+        note "Container '$NAME' was not there."
+    fi
+    [ -n "$APP_ID" ] && rm -f "$APPS_DIR/$NAME-$APP_ID.desktop"
+    have update-desktop-database && update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+
+    claude_md_remove
+
+    if [ "$PURGE" = 1 ]; then
+        confirm "Also delete the app's own data (~/.config/Claude: sign-in and settings)?" \
+            && { rm -rf "$CONF_HOME/Claude"; ok "App data deleted"; }
+    fi
+    rm -f "$BIN_DIR/$PROG"
+    rm -rf "$DATA_DIR" "$CONF_DIR"
+    ok "Removed $PROG"
+}
+
+main() {
+    local cmd="${1:-install}"
+    [ $# -gt 0 ] && shift
+    case "$cmd" in
+        install)             cmd_install "$@" ;;
+        update)              cmd_update "$@" ;;
+        status)              cmd_status "$@" ;;
+        doctor)              cmd_doctor "$@" ;;
+        enter)               cmd_enter "$@" ;;
+        claude-md)           cmd_claude_md "$@" ;;
+        uninstall)           cmd_uninstall "$@" ;;
+        version|--version)   say "$PROG $VERSION" ;;
+        help|-h|--help)      usage ;;
+        -*)                  cmd_install "$cmd" "$@" ;;
+        *)                   die "Unknown command: $cmd (see: $PROG help)" ;;
+    esac
+}
+
+main "$@"; exit $?

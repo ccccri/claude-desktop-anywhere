@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test double: a podman that always works.
+exit 0

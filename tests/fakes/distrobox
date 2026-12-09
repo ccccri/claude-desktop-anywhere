@@ -1,0 +1,7 @@
+#!/bin/sh
+# Test double for distrobox: reports a version, has no containers.
+case "$1" in
+    version) echo "distrobox: 1.8.2.6" ;;
+    list)    echo "ID | NAME | STATUS | IMAGE" ;;
+    *)       echo "fake distrobox: unexpected call: $*" >&2; exit 1 ;;
+esac

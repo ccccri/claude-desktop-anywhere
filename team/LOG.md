@@ -1,0 +1,27 @@
+# Session log
+
+One entry per agent turn, **newest first**. Never edit or delete old entries (append a
+correction in a new entry instead). `tools/handoff.py` reads the top entry.
+
+Template (copy it to the top, below this header block):
+
+```
+## YYYY-MM-DD — <claude|opencode> — <short title>
+**Request:** what the user asked (one or two lines, English).
+**Done:** what changed and why; list touched files/areas.
+**Verified:** tests run and results; what was tried for real and what only by reading.
+**Not done / open:** anything left, unverified, or blocked; questions for the user.
+**Next:** the single most useful next step (agent or user).
+```
+
+Be exact about "verified": say *tried for real*, *tested by the unit tests*, *by reading the code*, or *not verified*.
+
+<!-- entries below -->
+
+## 2026-12-09 — claude — claude-desktop-anywhere v0.1.0: written, tested on Bazzite
+**Request:** make a public GitHub repo that gets Claude Desktop (Debian/Ubuntu only upstream) working on any Linux, especially Fedora Kinoite, in one line; publish it so the owner can try it on the Surface.
+**Done:** `bin/claude-desktop-anywhere` (install, update, status, doctor, enter, claude-md, uninstall), `libexec/inner-*.sh`, `install.sh` (bootstrap), offline tests, CI, README, docs/TESTING.md, team notes. Design in D-002..D-005.
+**Verified:** *tried for real* on Bazzite with throw-away containers: `--minimal` install (168 packages), default install (416 packages), re-run on an existing box, `status`, `doctor`, `update`, `uninstall --yes`, with checks that nothing was left and that the owner's own container, timer, `mimeapps.list` and CLAUDE.md were untouched; `claude-desktop --version` runs and `ldd` finds no missing library. *Tested by script*: `bash tests/run.sh` (syntax, shellcheck 0.11 clean, dry run, CLAUDE.md note, missing engine).
+**Bugs the real runs found (all fixed):** `distrobox-export --app NAME` finds nothing, the full path works; config saved only at the end (now right after the container exists); Ubuntu mirror outage (IPv6-only 404, "Mirror sync in progress") broke container start and updates: retries, IPv4 fallback, wait for the box's set-up (KNOWLEDGE).
+**Not done / open:** Kinoite not tried (the Surface was off); the pinned private distrobox install never ran; notifications never seen; signed-in `--minimal` app, Cowork, Docker, arm64, `--deb` not tried.
+**Next:** the owner tries the one-liner on the Surface (T-02).
