@@ -18,7 +18,7 @@ Be exact about "verified": say *tried for real*, *tested by the unit tests*, *by
 
 <!-- entries below -->
 
-## 2026-12-09 (later) — claude — Kinoite test, cleaner menu
+## 2026-12-09 — claude — Kinoite test, cleaner menu
 **Request:** test on the Surface (owner switched it on); install nothing but Claude into the menu.
 **Done:** `--no-entry` on create, `--export-label none` on export, removal of a leftover container entry, `--private-distrobox`; pushed (d16c16c).
 **Verified:** *tried for real* on the Surface (Fedora Kinoite 45, no distrobox): one-line install, `doctor` clean, `uninstall` leaves nothing, reinstall with the new version: menu shows only "Claude" (+ its two actions). Also the private-distrobox path on Bazzite. The first start failed once on the IPv6 mirror problem and the IPv4 retry fixed it.
