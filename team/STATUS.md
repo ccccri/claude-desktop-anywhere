@@ -17,10 +17,10 @@ IDs (`T-NN`) are never reused. Mark a task **`[opencode-ok]`** when it is mechan
 it must then say *goal*, *files*, *how to verify* and *what not to touch* in two or three lines under it.
 
 ### Waiting for the user
-- [ ] T-02 user — Try the install on the Surface with Fedora Kinoite (`team/USER_STEPS.md`), with and without a distrobox already there. Report the output of the last lines or of `claude-desktop-anywhere doctor`.
+- [ ] T-02 user — On the Surface (Kinoite) the app is installed (by the agent over ssh, 2026-12-09, `doctor` clean): open "Claude" from the menu, sign in, try a chat and the Code tab, and report what does not work.
 
 ### To do (agents)
-- [ ] T-03 agent — After T-02: put the Kinoite result in the README "Tested on" table; fix what the tablet showed (Kinoite has no distrobox, so the private pinned copy is used: first real use of that path).
+- [ ] T-03 agent — After T-02: add the sign-in/usage result to the README "Tested on" table and fix what the tablet showed.
 - [ ] T-04 agent — Tag `v0.1.0` after T-02 passes and point the README's pin example at it.
 - [ ] T-05 agent — Not tried yet: a signed-in app started from the exported entry in a `--minimal` box; Cowork; a Docker host; a non-Fedora host; arm64; `--deb`; `--image debian:12`. Try what is cheap, say so in the log.
 
@@ -31,8 +31,7 @@ it must then say *goal*, *files*, *how to verify* and *what not to touch* in two
 
 ## Unverified assumptions (check before relying on them)
 
-- Fedora Kinoite: not tried. The pinned private distrobox install (`install_distrobox`) has never run for real (Bazzite has distrobox); only its code path was read and its checksum computed.
-- `curl | bash` through GitHub (`install.sh`) was only tried after publishing; see the log.
+- Kinoite: install, doctor, uninstall, reinstall tried for real over ssh; the app window itself (sign-in, Wayland, keyring prompt) was not seen. The Surface session was on tty when probed, so no GUI test was possible.
 - Auto-update's notifications (app updated, update failed) were never seen on screen; the update itself and the timer were tried.
 
 ## Risks

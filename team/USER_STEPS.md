@@ -3,7 +3,8 @@
 Plain steps, in order. An agent that needs one of them done says so in chat and points here; it never does them itself
 (accounts, passwords, purchases, deploys with secrets, anything physical).
 
-## 1. Try the install on the Surface (Fedora Kinoite) (T-02)
+## 1. Try the app on the Surface (Fedora Kinoite) (T-02) — already installed by the agent; start at "open Claude"
+To install from scratch:
 In a terminal on the Surface, as the normal user, without `sudo`:
 
     curl -fsSL https://raw.githubusercontent.com/ccccri/claude-desktop-anywhere/main/install.sh | bash

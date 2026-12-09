@@ -108,7 +108,7 @@ If you log in without a password (face, fingerprint, auto-login) your wallet sta
 | System | Result |
 | --- | --- |
 | Bazzite (Fedora Atomic 45, KDE Plasma, Wayland), podman | Install (default and `--minimal`), update, doctor and uninstall tried end to end; the app starts (`claude-desktop --version`) and has no missing libraries. A container made by hand the same way is in daily use, signed in. |
-| Fedora Kinoite 45 | Being tried by the author; the result will be written here. |
+| Fedora Kinoite 45 (Surface Go, podman, no distrobox installed) | Install with the one-line command, `doctor`, `uninstall` and a second install tried end to end: the private distrobox copy is fetched, only a "Claude" menu entry is added, no missing libraries. Signing in and using the app there: not yet checked. |
 | Anything else with podman | Expected to work, not tried. Reports are welcome. |
 
 How the tests are done: [docs/TESTING.md](docs/TESTING.md).
