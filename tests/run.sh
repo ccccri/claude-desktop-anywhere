@@ -49,6 +49,7 @@ if [ -z "$(find "$HOME" -mindepth 1 -print -quit)" ]; then echo "ok   dry run cr
 check "export has no '(on box)' label" grep -qF -- '--export-label none' "$PROG"
 # shellcheck disable=SC2016  # $APP_ID is searched for literally, in the script's text
 check "export uses the full .desktop path" grep -qF -- '--app "/usr/share/applications/$APP_ID.desktop"' "$PROG"
+check "uninstall never uses distrobox-export --delete (it deletes shared icons)" bash -c "! grep -qE 'distrobox-export .*--delete' '$PROG'"
 check "config is saved before the risky steps" bash -c "awk '/create_container\$/ {c=NR} /save_config  / && c && !s {s=NR} END {exit !(s && s>c)}' '$PROG'"
 
 # --- The pinned key fingerprint is what the docs say -----------------------------

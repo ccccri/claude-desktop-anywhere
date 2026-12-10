@@ -30,6 +30,8 @@ CONF_FILE="$CONF_DIR/config"
 BIN_DIR="$HOME/.local/bin"
 UNIT_DIR="$CONF_HOME/systemd/user"
 APPS_DIR="$DATA_HOME/applications"
+ICONS_DIR="$DATA_HOME/icons"
+ICON_NAME="claude-desktop"   # Icon= of the package's .desktop file; shared by every exported copy
 UNIT_NAME="$PROG-update"
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 
@@ -313,6 +315,20 @@ self_install() {
     ln -sfn "$DATA_DIR/src/bin/$PROG" "$BIN_DIR/$PROG"
     ok "Installed the $PROG command: $BIN_DIR/$PROG"
     case ":$PATH:" in *":$BIN_DIR:"*) ;; *) note "($BIN_DIR is not in your PATH; use the full path or add it.)" ;; esac
+}
+
+# Removes only this container's menu entries. distrobox-export's own delete option is not used: it deletes
+# the icon files, which are shared by name with every other container that exports Claude Desktop
+# (seen for real: removing a test box took the icon away from the owner's own box, 2026-12-09).
+remove_menu_entry() {
+    local f
+    for f in "$APPS_DIR"/*"$APP_ID"*.desktop; do
+        [ -f "$f" ] || continue
+        grep -qE "distrobox(-enter)?[[:space:]].*-n[[:space:]]+$NAME[[:space:]]" "$f" && rm -f "$f"
+    done
+    if ! grep -lqs "^Icon=$ICON_NAME\$" "$APPS_DIR"/*.desktop 2>/dev/null; then
+        rm -f "$ICONS_DIR"/hicolor/*/apps/"$ICON_NAME".png "$ICONS_DIR"/hicolor/scalable/apps/"$ICON_NAME".svg
+    fi
 }
 
 # distrobox can add a "terminal inside the container" entry to the application menu. The only thing
@@ -661,8 +677,7 @@ cmd_uninstall() {
 
     if [ -n "$DBX" ] && container_exists; then
         if [ -n "$APP_ID" ]; then
-            in_box env DISTROBOX_ENTER_PATH="$(dirname "$DBX")/distrobox-enter" \
-                distrobox-export --app "/usr/share/applications/$APP_ID.desktop" --delete >/dev/null 2>&1 || true
+            remove_menu_entry
         fi
         remove_container_entry
         "$DBX" rm --force --yes "$NAME" >/dev/null 2>&1 || "$DBX" rm --force "$NAME" </dev/null

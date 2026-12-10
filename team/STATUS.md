@@ -1,6 +1,6 @@
 # Project status
 
-**Last updated:** 2026-12-09 by claude
+**Last updated:** 2026-12-10 by claude
 **Phase:** v0.1.0 written, tested end to end on Bazzite, published; waiting for the Kinoite (Surface) try
 
 <!-- This file is loaded into EVERY session of BOTH agents (CLAUDE.md imports it, opencode.json loads it): keep it short (under ~120 lines).
