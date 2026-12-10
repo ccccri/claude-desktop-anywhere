@@ -223,7 +223,7 @@ preflight() {
         x86_64|aarch64|arm64) ;;
         *) die "Unsupported CPU architecture: $(uname -m). Anthropic publishes x86_64 and arm64 builds." ;;
     esac
-    [ -n "${HOME:-}" ] && [ -d "$HOME" ] || die "HOME is not set to a directory."
+    if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then die "HOME is not set to a directory."; fi
     ok "Host: $(os_pretty) ($(uname -m))"
 }
 
@@ -303,7 +303,7 @@ box_version() { in_box dpkg-query -W -f='${Version}' claude-desktop 2>/dev/null 
 
 need_install() {
     load_config || die "Nothing is installed yet (no $CONF_FILE). Run: $PROG install"
-    [ -n "$DBX" ] && [ -x "$DBX" ] || find_distrobox
+    if [ -z "$DBX" ] || [ ! -x "$DBX" ]; then find_distrobox; fi
     container_exists || die "The container '$NAME' does not exist any more. Run: $PROG install"
 }
 
@@ -369,7 +369,7 @@ remove_menu_entry() {
     local f
     for f in "$APPS_DIR"/*"$APP_ID"*.desktop; do
         [ -f "$f" ] || continue
-        grep -qE "distrobox(-enter)?[[:space:]].*-n[[:space:]]+$NAME[[:space:]]" "$f" && rm -f "$f"
+        grep -qE "distrobox(-enter)?[[:space:]].*-n[[:space:]]+${NAME}[[:space:]]" "$f" && rm -f "$f"
     done
     if ! grep -lqs "^Icon=$ICON_NAME\$" "$APPS_DIR"/*.desktop 2>/dev/null; then
         rm -f "$ICONS_DIR"/hicolor/*/apps/"$ICON_NAME".png "$ICONS_DIR"/hicolor/scalable/apps/"$ICON_NAME".svg
@@ -474,7 +474,7 @@ export_app() {
     in_box env DISTROBOX_ENTER_PATH="$(dirname "$DBX")/distrobox-enter" \
         distrobox-export --export-label none --app "/usr/share/applications/$APP_ID.desktop" >/dev/null
     customize_entry "$APPS_DIR/$NAME-$APP_ID.desktop"
-    have update-desktop-database && update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+    if have update-desktop-database; then update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true; fi
     refresh_icon_cache
     if [ -e "$APPS_DIR/$NAME-$APP_ID.desktop" ]; then
         ok "Added to your application menu: look for '$MENU_NAME'"
@@ -722,7 +722,7 @@ cmd_uninstall() {
         systemctl --user disable --now "$UNIT_NAME.timer" >/dev/null 2>&1 || true
     fi
     rm -f "$UNIT_DIR/$UNIT_NAME.service" "$UNIT_DIR/$UNIT_NAME.timer"
-    systemd_user_ok && systemctl --user daemon-reload || true
+    if systemd_user_ok; then systemctl --user daemon-reload || true; fi
     ok "Automatic updates removed"
 
     if [ -n "$DBX" ] && container_exists; then
@@ -736,7 +736,7 @@ cmd_uninstall() {
         note "Container '$NAME' was not there."
     fi
     [ -n "$APP_ID" ] && rm -f "$APPS_DIR/$NAME-$APP_ID.desktop"
-    have update-desktop-database && update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+    if have update-desktop-database; then update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true; fi
 
     claude_md_remove
 
