@@ -317,6 +317,19 @@ self_install() {
     case ":$PATH:" in *":$BIN_DIR:"*) ;; *) note "($BIN_DIR is not in your PATH; use the full path or add it.)" ;; esac
 }
 
+# A stale ~/.local/share/icons/hicolor/icon-theme.cache that predates the exported icon makes Qt and
+# GTK miss it at some sizes: pinned launchers then show a blank icon (seen for real, 2026-12-10).
+refresh_icon_cache() {
+    local c="$ICONS_DIR/hicolor/icon-theme.cache"
+    [ -f "$c" ] || return 0
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t -q "$ICONS_DIR/hicolor" >/dev/null 2>&1 || rm -f "$c"
+    else
+        rm -f "$c"
+    fi
+    if command -v kbuildsycoca6 >/dev/null 2>&1; then kbuildsycoca6 >/dev/null 2>&1 || true; fi
+}
+
 # Removes only this container's menu entries. distrobox-export's own delete option is not used: it deletes
 # the icon files, which are shared by name with every other container that exports Claude Desktop
 # (seen for real: removing a test box took the icon away from the owner's own box, 2026-12-09).
@@ -329,6 +342,7 @@ remove_menu_entry() {
     if ! grep -lqs "^Icon=$ICON_NAME\$" "$APPS_DIR"/*.desktop 2>/dev/null; then
         rm -f "$ICONS_DIR"/hicolor/*/apps/"$ICON_NAME".png "$ICONS_DIR"/hicolor/scalable/apps/"$ICON_NAME".svg
     fi
+    refresh_icon_cache
 }
 
 # distrobox can add a "terminal inside the container" entry to the application menu. The only thing
@@ -428,6 +442,7 @@ export_app() {
     in_box env DISTROBOX_ENTER_PATH="$(dirname "$DBX")/distrobox-enter" \
         distrobox-export --export-label none --app "/usr/share/applications/$APP_ID.desktop" >/dev/null
     have update-desktop-database && update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+    refresh_icon_cache
     if [ -e "$APPS_DIR/$NAME-$APP_ID.desktop" ]; then
         ok "Added to your application menu: look for 'Claude'"
     else

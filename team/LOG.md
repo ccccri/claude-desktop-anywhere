@@ -22,6 +22,7 @@ Be exact about "verified": say *tried for real*, *tested by the unit tests*, *by
 **Request:** owner's pinned Claude icon turned blank; window ghosting/resize glitches.
 **Done:** found that `uninstall` of the test boxes (2026-12-09) ran `distrobox-export --delete`, which removes `claude-desktop.png` icons shared with the owner's own export; restored them from the box and rebuilt KDE's cache; replaced the call with `remove_menu_entry` (only this box's entries; icons only when unused) + regression test.
 **Verified:** *tested by script*: `remove_menu_entry` on fake files keeps icons while another box uses them, removes them with the last one; `bash tests/run.sh` (shellcheck skipped locally, CI runs it).
+**Also:** pinned icon still blank: stale user icon-theme.cache (Dec 7, before the icon); rebuilt it, restarted plasmashell; installer now refreshes the cache after export/removal (`refresh_icon_cache`).
 **Not done:** window glitches: app runs native Wayland on the Arc at scale 1.7; owner to try `--ozone-platform=x11` (needs the app restarted, which ends this chat window).
 
 ## 2026-12-09 — claude — Kinoite test, cleaner menu
