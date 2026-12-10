@@ -39,7 +39,7 @@ check "bad name is refused"   bash -c "! '$PROG' install --dry-run --name 'a b'"
 check "unknown option fails"  bash -c "! '$PROG' install --dry-run --nope"
 
 # --- Dry run: shows every step, changes nothing -----------------------------------
-out=$("$PROG" install --dry-run --name probe --minimal --claude-md 2>&1)
+out=$("$PROG" install --dry-run --name probe --minimal 2>&1)
 for s in "1/6" "6/6" "create --yes --no-entry --name probe" "MINIMAL=1" "distrobox-export" "claude-desktop-anywhere-update.timer" "CLAUDE.md"; do
     if contains "$out" "$s"; then echo "ok   dry run mentions: $s"; else echo "FAIL dry run mentions: $s"; fail=1; fi
 done
@@ -50,6 +50,10 @@ check "export has no '(on box)' label" grep -qF -- '--export-label none' "$PROG"
 # shellcheck disable=SC2016  # $APP_ID is searched for literally, in the script's text
 check "export uses the full .desktop path" grep -qF -- '--app "/usr/share/applications/$APP_ID.desktop"' "$PROG"
 check "uninstall never uses distrobox-export --delete (it deletes shared icons)" bash -c "! grep -qE 'distrobox-export .*--delete' '$PROG'"
+out2=$("$PROG" install --dry-run --name probe --no-claude-md 2>&1)
+if contains "$out" "add the note to" && ! contains "$out2" "add the note to"; then echo "ok   CLAUDE.md note on by default, off with --no-claude-md"; else echo "FAIL CLAUDE.md note default"; fail=1; fi
+# shellcheck disable=SC2016  # literal text searched in the script
+check "XWayland by default" grep -qF -- '--ozone-platform=x11' "$PROG"
 check "config is saved before the risky steps" bash -c "awk '/create_container\$/ {c=NR} /save_config  / && c && !s {s=NR} END {exit !(s && s>c)}' '$PROG'"
 
 # --- The pinned key fingerprint is what the docs say -----------------------------

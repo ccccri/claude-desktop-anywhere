@@ -23,7 +23,7 @@ Prefer to read it first? Clone the repository and run `./install.sh`. To pin a v
 Options go after `--`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ccccri/claude-desktop-anywhere/main/install.sh | bash -s -- --claude-md
+curl -fsSL https://raw.githubusercontent.com/ccccri/claude-desktop-anywhere/main/install.sh | bash -s -- --menu-name "Claude Code"
 ```
 
 When it finishes, open **Claude** from your application menu and sign in. That is the only new application you will see: no container launcher, no manager GUI.
@@ -43,9 +43,12 @@ checksum and keeps it private in `~/.local/share/claude-desktop-anywhere/`.
 1. Checks your system (CPU, container engine, distrobox).
 2. Creates a container named `claude` from `ubuntu:24.04` (without a menu entry of its own).
 3. Inside it: adds Anthropic's apt repository, **verifies the signing key fingerprint** (it stops if it differs), installs `claude-desktop`.
-4. Exports the app to your application menu (`distrobox-export`), named plainly "Claude", so it starts like any other app.
+4. Exports the app to your application menu (`distrobox-export`), named plainly "Claude" with a description that says it runs in distrobox,
+   so it starts like any other app. It is started through XWayland (`--ozone-platform=x11`): as a native Wayland client its window borders
+   break and ghost while resizing, at least on KDE Plasma with fractional scaling. `--wayland` turns this off.
 5. Installs a user timer that updates the container 3 minutes after login and then daily. You get a notification only when
    the app was updated (close and reopen it) or when an update failed.
+6. Adds a short note to your Claude Code `CLAUDE.md` so that Claude knows it runs in a container (see "Good to know").
 
 Nothing is installed on the host system itself: no `sudo`, no reboot, no layered packages.
 
@@ -60,7 +63,9 @@ Nothing is installed on the host system itself: no `sudo`, no reboot, no layered
 | `--no-auto-update` | No update timer. |
 | `--no-export` | No application menu entry. |
 | `--private-distrobox` | Use the private distrobox copy the installer fetches, even if your system has distrobox. |
-| `--claude-md` | Add a short note to your Claude Code `CLAUDE.md` saying where Claude runs (see below). |
+| `--no-claude-md` | Do not add the note to your Claude Code `CLAUDE.md` (see below). |
+| `--menu-name NAME` | Name of the menu entry (default `Claude`). |
+| `--wayland` | Run the app as a native Wayland client instead of through XWayland. |
 | `--dry-run` | Show every step, change nothing. |
 | `--yes` | Do not ask for confirmation. |
 
@@ -85,9 +90,10 @@ To uninstall without the command: `curl -fsSL https://raw.githubusercontent.com/
 Code tab) can read and change your files exactly as the host user can. That is what makes the Code tab useful. If you want strong isolation, use a VM.
 
 **Claude's Code tab runs inside the container.** Tools such as `git` are the container's, not the host's, and `apt` changes only the container.
-To act on the real machine Claude must run `distrobox-host-exec <command>`. The `--claude-md` option adds a few lines to your
-global Claude Code `CLAUDE.md` (`~/.claude/CLAUDE.md`, or `$CLAUDE_CONFIG_DIR/CLAUDE.md`) so Claude knows that. It is between
-markers and `claude-desktop-anywhere claude-md --remove` takes it out again.
+To act on the real machine Claude must run `distrobox-host-exec <command>`. The installer adds a few lines to your
+global Claude Code `CLAUDE.md` (unless `--no-claude-md`) (`~/.claude/CLAUDE.md`, or `$CLAUDE_CONFIG_DIR/CLAUDE.md`) so Claude knows that. It is between
+markers: how to tell container from host, `distrobox-host-exec`, the shared home and which paths are the same on both sides.
+`claude-desktop-anywhere claude-md --remove` (or `uninstall`) takes it out again.
 
 **Your Claude Code terminal chats** live in `~/.claude`, which the container shares. In the app, type `/resume` in the Code tab to continue one of them.
 Careful: deleting a chat in the app deletes its transcript file (use Archive instead).

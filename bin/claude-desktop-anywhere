@@ -41,7 +41,9 @@ IMAGE="$DEFAULT_IMAGE"
 DBX=""
 APP_ID=""
 AUTO_UPDATE=1
-CLAUDE_MD=0
+CLAUDE_MD=1
+MENU_NAME="Claude"
+WAYLAND=0
 MINIMAL=0
 EXPORT=1
 DEB=""
@@ -116,7 +118,12 @@ Options for install:
   --no-auto-update    Do not set up the daily update timer.
   --no-export         Do not add the app to the application menu.
   --private-distrobox Use a private copy of distrobox even if the system has one.
-  --claude-md         Also add the "where am I" note to your Claude Code CLAUDE.md.
+  --no-claude-md      Do not add the "you are in a distrobox" note to Claude Code's
+                      CLAUDE.md (it is added by default; see the README).
+  --menu-name NAME    Name of the application menu entry (default: Claude).
+  --wayland           Run the app as a native Wayland client. The default is X11
+                      (XWayland): native Wayland shows broken borders and ghosting
+                      while resizing, at least on KDE with fractional scaling.
   --yes, -y           Do not ask for confirmation.
   --dry-run           Print what would be done, change nothing.
 
@@ -135,6 +142,8 @@ save_config() {
         printf 'APP_ID=%s\n' "$APP_ID"
         printf 'AUTO_UPDATE=%s\n' "$AUTO_UPDATE"
         printf 'CLAUDE_MD=%s\n' "$CLAUDE_MD"
+        printf 'MENU_NAME=%s\n' "$MENU_NAME"
+        printf 'WAYLAND=%s\n' "$WAYLAND"
         printf 'MINIMAL=%s\n' "$MINIMAL"
     } >"$CONF_FILE"
 }
@@ -144,7 +153,7 @@ load_config() {
     local k v
     while IFS='=' read -r k v; do
         case "$k" in
-            NAME|IMAGE|DBX|APP_ID|AUTO_UPDATE|CLAUDE_MD|MINIMAL) printf -v "$k" '%s' "$v" ;;
+            NAME|IMAGE|DBX|APP_ID|AUTO_UPDATE|CLAUDE_MD|MINIMAL|MENU_NAME|WAYLAND) printf -v "$k" '%s' "$v" ;;
         esac
     done <"$CONF_FILE"
 }
@@ -164,6 +173,10 @@ parse_options() {
             --no-export)       EXPORT=0; shift ;;
             --private-distrobox) PRIVATE_DBX=1; shift ;;
             --claude-md)       CLAUDE_MD=1; shift ;;
+            --no-claude-md)    CLAUDE_MD=0; shift ;;
+            --menu-name)       [ $# -ge 2 ] || die "--menu-name needs a value"; MENU_NAME=$2; shift 2 ;;
+            --menu-name=*)     MENU_NAME=${1#*=}; shift ;;
+            --wayland)         WAYLAND=1; shift ;;
             --remove)          CLAUDE_MD_REMOVE=1; shift ;;
             --purge)           PURGE=1; shift ;;
             --notify)          NOTIFY=1; shift ;;
@@ -317,6 +330,25 @@ self_install() {
     case ":$PATH:" in *":$BIN_DIR:"*) ;; *) note "($BIN_DIR is not in your PATH; use the full path or add it.)" ;; esac
 }
 
+# Gives the exported entry a clear name and description, and (unless --wayland) makes the app use
+# XWayland: as a native Wayland client its window borders break and ghost while resizing (seen on
+# KDE Plasma with 170% scaling, 2026-12-10; fixed by --ozone-platform=x11).
+customize_entry() {
+    local f=$1 name desc tmp
+    [ -f "$f" ] || return 0
+    name=$(printf '%s' "$MENU_NAME" | sed 's/[\\&|]/\\&/g')
+    desc=$(printf 'Claude Desktop (chat and Claude Code), running in the "%s" distrobox container' "$NAME" | sed 's/[\\&|]/\\&/g')
+    tmp=$(mktemp)
+    sed -e "/^\[Desktop Entry\]/,/^\[/{s|^Name=.*|Name=$name|;s|^GenericName=.*|GenericName=Claude Desktop in distrobox|;s|^Comment=.*|Comment=$desc|}" \
+        -e "s| (on $NAME)\$||" \
+        "$f" >"$tmp"
+    if [ "$WAYLAND" = 0 ]; then
+        sed -i -e '/--ozone-platform=/!s|^\(Exec=.* claude-desktop\) |\1 --ozone-platform=x11 |' "$tmp"
+    fi
+    cat "$tmp" >"$f"
+    rm -f "$tmp"
+}
+
 # A stale ~/.local/share/icons/hicolor/icon-theme.cache that predates the exported icon makes Qt and
 # GTK miss it at some sizes: pinned launchers then show a blank icon (seen for real, 2026-12-10).
 refresh_icon_cache() {
@@ -441,10 +473,11 @@ export_app() {
     # By path: `--app NAME` does not find com.anthropic.Claude.desktop (tried: "cannot find any desktop files").
     in_box env DISTROBOX_ENTER_PATH="$(dirname "$DBX")/distrobox-enter" \
         distrobox-export --export-label none --app "/usr/share/applications/$APP_ID.desktop" >/dev/null
+    customize_entry "$APPS_DIR/$NAME-$APP_ID.desktop"
     have update-desktop-database && update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
     refresh_icon_cache
     if [ -e "$APPS_DIR/$NAME-$APP_ID.desktop" ]; then
-        ok "Added to your application menu: look for 'Claude'"
+        ok "Added to your application menu: look for '$MENU_NAME'"
     else
         warn "The menu entry was not found where expected ($APPS_DIR/$NAME-$APP_ID.desktop). Run: $PROG doctor"
     fi
@@ -524,7 +557,9 @@ claude_md_add() {
         printf -- '- Host system: %s. The Claude Desktop app runs inside the distrobox container "%s". A `claude` CLI in a normal terminal runs directly on the host.\n' "$host" "$NAME"
         printf -- '- Where am I? If `$CONTAINER_ID` is set or `/run/.containerenv` exists, you are in the container; otherwise on the host.\n'
         printf -- '- In the container, anything about the machine itself (the host package manager, flatpak, systemctl, podman, drivers, hardware) must run on the host: `distrobox-host-exec <command>`. `apt` only changes the container.\n'
-        printf -- '- The home directory is shared with the host: editing or deleting files there does it on the host too.\n'
+        printf -- '- The home directory is shared with the host: editing or deleting files there does it on the host too. Work with paths under `$HOME` (or relative to the project): they are the same on both sides. System paths (`/usr`, `/etc`, `/var`, `/opt`) are the container'"'"'s own; to read or run the host'"'"'s, go through `distrobox-host-exec`.\n'
+        printf -- '- A command missing in the container (for example `git`, `gh`, `podman`, `flatpak`) may exist on the host: run it as `distrobox-host-exec <command>`, or install it in the container with `sudo apt install` if it should live there.\n'
+        printf -- '- Ports and network are shared with the host; GUI apps you start from the container open on the host desktop.\n'
         printf -- '- Ask before using sudo on the host or changing the system.\n'
         printf '%s\n' "$MD_END"
     } >>"$tmp"
@@ -573,7 +608,7 @@ cmd_install() {
     save_config
     [ "$DRY_RUN" = 1 ] && { say; say "Dry run finished."; return 0; }
     say
-    printf '%sDone.%s Open "Claude" from your application menu and sign in.\n' "$B" "$N"
+    printf '%sDone.%s Open "%s" from your application menu and sign in.\n' "$B" "$N" "$MENU_NAME"
     say "Check the setup any time with: $PROG doctor"
 }
 

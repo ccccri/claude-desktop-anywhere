@@ -18,6 +18,11 @@ Be exact about "verified": say *tried for real*, *tested by the unit tests*, *by
 
 <!-- entries below -->
 
+## 2026-12-10 — claude — XWayland by default, clearer menu entry, CLAUDE.md note by default
+**Request:** owner confirmed `--ozone-platform=x11` fixes the broken borders/ghosting; wants the entry named "Claude Code" with an explanatory subtitle; wants the CLAUDE.md "you are in a distrobox" note added automatically.
+**Done:** `customize_entry` (Name from `--menu-name`, default "Claude"; GenericName/Comment say it runs in distrobox; no "(on box)" on actions; `--ozone-platform=x11` unless `--wayland`); CLAUDE.md note on by default (`--no-claude-md`), with lines on shared paths, missing host commands, shared network. Owner's own entry renamed "Claude Code" by hand with the same function.
+**Verified:** *tried for real*: throw-away `--minimal` install on Bazzite: entry and note as intended; uninstall removed the note and kept the owner's icons (yesterday's bug fixed for real). `bash tests/run.sh` (shellcheck runs in CI only).
+
 ## 2026-12-10 — claude — uninstall deleted shared icons
 **Request:** owner's pinned Claude icon turned blank; window ghosting/resize glitches.
 **Done:** found that `uninstall` of the test boxes (2026-12-09) ran `distrobox-export --delete`, which removes `claude-desktop.png` icons shared with the owner's own export; restored them from the box and rebuilt KDE's cache; replaced the call with `remove_menu_entry` (only this box's entries; icons only when unused) + regression test.
