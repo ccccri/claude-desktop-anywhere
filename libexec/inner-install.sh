@@ -78,6 +78,8 @@ if [ "$MINIMAL" = 1 ]; then
         if apt-cache show "$p" >/dev/null 2>&1; then args+=("$p"); break; fi
     done
 fi
+# The app runs update-desktop-database to register its own launcher and logs an error without it.
+args+=(desktop-file-utils)
 retry "${APT[@]}" install "${args[@]}"
 
 dpkg-query -W -f='claude-desktop ${Version}\n' claude-desktop

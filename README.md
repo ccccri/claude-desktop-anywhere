@@ -46,8 +46,9 @@ checksum and keeps it private in `~/.local/share/claude-desktop-anywhere/`.
 4. Exports the app to your application menu (`distrobox-export`), named plainly "Claude" with a description that says it runs in distrobox,
    so it starts like any other app. It is started through XWayland (`--ozone-platform=x11`): as a native Wayland client its window borders
    break and ghost while resizing, at least on KDE Plasma with fractional scaling. `--wayland` turns this off.
-5. Installs a user timer that updates the container 3 minutes after login and then daily. You get a notification only when
-   the app was updated (close and reopen it) or when an update failed.
+5. Installs a user timer that updates the container 3 minutes after login and then daily. You get a notification only when it matters:
+   the app is open but still the old version (with a **Restart now** button), or an update failed.
+   The in-app "update available" notice of Claude Desktop on Linux only opens the download page: updates come through apt, and this timer does them.
 6. Adds a short note to your Claude Code `CLAUDE.md` so that Claude knows it runs in a container (see "Good to know").
 
 Nothing is installed on the host system itself: no `sudo`, no reboot, no layered packages.
@@ -76,6 +77,7 @@ After the install there is a `claude-desktop-anywhere` command in `~/.local/bin`
 ```sh
 claude-desktop-anywhere status      # versions, next update
 claude-desktop-anywhere update      # update now
+claude-desktop-anywhere restart     # close the app and start it again, to use an update
 claude-desktop-anywhere doctor      # check the setup and explain problems
 claude-desktop-anywhere enter       # a shell inside the container
 claude-desktop-anywhere claude-md   # add the CLAUDE.md note later (--remove to take it out)

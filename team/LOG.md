@@ -18,6 +18,13 @@ Be exact about "verified": say *tried for real*, *tested by the unit tests*, *by
 
 <!-- entries below -->
 
+## 2026-12-18 — claude — self-management of the update: restart command and actionable notification
+**Request:** owner: the app says "update available" but clicking only opens the website; check the container, fix errors, make it manage itself better.
+**Found:** container and timer healthy (all runs OK). The app was simply one version behind: started 07:32, the timer's apt upgrade replaced the package at 07:34 (see KNOWLEDGE). Also `update-desktop-database` missing in the box (app logs an error every start).
+**Done:** `restart` command (closes only this box's app, relaunches with the right flags in its own transient unit), `app_outdated` detection, `doctor` warning, update notification with a **Restart now** button (only if the app is open and outdated, once per version), `desktop-file-utils` in the install. Owner's own box moved from their hand-made `claude-box-update` timer to the tool's timer (old one disabled, script kept).
+**Verified:** *tried for real*: detection on the owner's real outdated app; `restart` in a throw-away box with a fake app (kills only that box's process, relaunches with `--ozone-platform=x11`, owner's app untouched); the first real timer run sent the notification helper (unit running, waiting for a click). `bash tests/run.sh` OK on host, shellcheck clean.
+**Not verified:** clicking the button (it restarts the app the owner is chatting in).
+
 ## 2026-12-10 — claude — XWayland by default, clearer menu entry, CLAUDE.md note by default
 **Request:** owner confirmed `--ozone-platform=x11` fixes the broken borders/ghosting; wants the entry named "Claude Code" with an explanatory subtitle; wants the CLAUDE.md "you are in a distrobox" note added automatically.
 **Done:** `customize_entry` (Name from `--menu-name`, default "Claude"; GenericName/Comment say it runs in distrobox; no "(on box)" on actions; `--ozone-platform=x11` unless `--wayland`); CLAUDE.md note on by default (`--no-claude-md`), with lines on shared paths, missing host commands, shared network. Owner's own entry renamed "Claude Code" by hand with the same function.

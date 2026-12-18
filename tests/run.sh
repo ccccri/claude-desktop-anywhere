@@ -54,6 +54,9 @@ out2=$("$PROG" install --dry-run --name probe --no-claude-md 2>&1)
 if contains "$out" "add the note to" && ! contains "$out2" "add the note to"; then echo "ok   CLAUDE.md note on by default, off with --no-claude-md"; else echo "FAIL CLAUDE.md note default"; fail=1; fi
 # shellcheck disable=SC2016  # literal text searched in the script
 check "XWayland by default" grep -qF -- '--ozone-platform=x11' "$PROG"
+check "help lists the restart command" bash -c "'$PROG' help | grep -q '^  restart'"
+check "restart never kills by name (containers share one process list)" bash -c "! grep -qE 'pkill|killall' '$PROG'"
+check "restart only looks at this container's app" grep -qF 'ns/mnt' "$PROG"
 check "config is saved before the risky steps" bash -c "awk '/create_container\$/ {c=NR} /save_config  / && c && !s {s=NR} END {exit !(s && s>c)}' '$PROG'"
 
 # --- The pinned key fingerprint is what the docs say -----------------------------

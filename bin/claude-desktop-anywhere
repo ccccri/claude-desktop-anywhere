@@ -98,6 +98,7 @@ Commands:
   install     Create the container, install Claude Desktop in it, add it to the
               app menu and set up automatic updates (default command).
   update      Update the container (Claude Desktop included) now.
+  restart     Close Claude Desktop and start it again (to use an update).
   status      Show what is installed and when the next update runs.
   doctor      Check the setup and explain what looks wrong.
   enter       Open a shell inside the container.
@@ -300,6 +301,26 @@ in_box() { "$DBX" enter -T -n "$NAME" -- "$@"; }
 
 # shellcheck disable=SC2016  # ${Version} is dpkg-query's own format, not ours
 box_version() { in_box dpkg-query -W -f='${Version}' claude-desktop 2>/dev/null || true; }
+
+# Claude Desktop keeps running its old program after apt replaced the package. dpkg removes the old
+# file, so the running process's executable then shows as "(deleted)". That is how we know the open
+# app is older than the installed one (the update timer fires 3 minutes after login, usually just
+# after the owner opened the app, so this is the normal case rather than the exception).
+# Containers share one process list, so only the app that belongs to THIS container counts (it has
+# the same mount namespace as a shell started in it); another box's app must never be touched.
+# Only the main process is looked at: Chromium rewrites its environment, and its helper processes
+# may live in namespaces of their own. Prints "<pid> deleted" or "<pid> current".
+# shellcheck disable=SC2016  # the script is for the shell inside the container
+APP_STATE_SH='me=$(readlink /proc/self/ns/mnt)
+ps -eo pid=,args= | while read -r p exe rest; do
+    [ "$exe" = /usr/lib/claude-desktop/claude-desktop ] || continue
+    case " $rest " in *" --type="*) continue ;; esac
+    [ "$(readlink /proc/$p/ns/mnt 2>/dev/null)" = "$me" ] || continue
+    case "$(readlink /proc/$p/exe 2>/dev/null)" in *"(deleted)") echo "$p deleted" ;; *) echo "$p current" ;; esac
+done'
+app_state() { in_box sh -c "$APP_STATE_SH" 2>/dev/null || true; }
+app_running() { [ -n "$(app_state)" ]; }
+app_outdated() { app_state | grep -q ' deleted$'; }
 
 need_install() {
     load_config || die "Nothing is installed yet (no $CONF_FILE). Run: $PROG install"
@@ -612,18 +633,81 @@ cmd_install() {
     say "Check the setup any time with: $PROG doctor"
 }
 
+# A notification with a "Restart now" button. It waits for the click in a transient user unit so the
+# update service itself can finish. Without button support it falls back to a plain notification.
+offer_restart() {
+    local v=$1
+    if have notify-send && have systemd-run && systemd_user_ok && notify-send --help 2>&1 | grep -q -- '--action'; then
+        if systemd-run --user --collect --quiet --unit="$UNIT_NAME-restart" "$BIN_DIR/$PROG" notify-restart "$v" >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    notify "Claude Desktop updated to $v" "The open app is still the old version. Close and reopen it, or run: $PROG restart"
+}
+
+cmd_notify_restart() {
+    local choice
+    load_config || return 0
+    choice=$(timeout 12h notify-send -a "Claude Desktop" -i system-software-update -u normal -t 0 -w \
+        -A restart="Restart now" -A later="Later" \
+        "Claude Desktop updated to ${1:-a new version}" \
+        "The open app is still the old version. Restart it to use the new one." 2>/dev/null) || true
+    if [ "$choice" = restart ]; then cmd_restart; fi
+}
+
+launch_app() {
+    local dbe flags=()
+    dbe="$(dirname "$DBX")/distrobox-enter"
+    [ "$WAYLAND" = 1 ] || flags=(--ozone-platform=x11)
+    # Its own transient unit: the app then outlives the process that started it (for example the
+    # notification helper) and is not killed with it.
+    if have systemd-run && systemd_user_ok; then
+        systemd-run --user --collect --quiet --unit="$UNIT_NAME-app-$$" \
+            "$dbe" -n "$NAME" -- claude-desktop ${flags[@]+"${flags[@]}"} >/dev/null 2>&1
+    else
+        setsid "$dbe" -n "$NAME" -- claude-desktop ${flags[@]+"${flags[@]}"} </dev/null >/dev/null 2>&1 &
+    fi
+}
+
+cmd_restart() {
+    parse_options "$@"
+    need_install
+    local i
+    local pids
+    pids=$(app_state | awk '{print $1}' | tr '\n' ' ')
+    if [ -n "$pids" ]; then
+        say "Closing Claude Desktop..."
+        # shellcheck disable=SC2086  # a list of process ids
+        in_box kill -TERM $pids || true
+        for ((i = 0; i < 20; i++)); do app_running || break; sleep 1; done
+        if app_running; then
+            pids=$(app_state | awk '{print $1}' | tr '\n' ' ')
+            # shellcheck disable=SC2086
+            in_box kill -KILL $pids || true
+            sleep 1
+        fi
+    fi
+    launch_app
+    ok "Claude Desktop started (version $(box_version))"
+}
+
 cmd_update() {
     parse_options "$@"
     need_install
-    local before after i tries=1
+    local after i tries=1
     [ "$NOTIFY" = 1 ] && tries=3
-    before=$(box_version)
     for ((i = 1; i <= tries; i++)); do
         if in_box sudo bash "$DATA_DIR/src/libexec/inner-update.sh"; then
             after=$(box_version)
             ok "Container is up to date (Claude Desktop ${after:-unknown})"
-            if [ -n "$before" ] && [ -n "$after" ] && [ "$before" != "$after" ]; then
-                notify "Claude Desktop updated to $after" "Close and reopen the app to use the new version."
+            # Tell the owner only when it matters: the app is open and still the old version, and we
+            # have not already told them about this version.
+            if [ -n "$after" ] && app_outdated; then
+                say "The open app is still the old version. Run: $PROG restart"
+                if [ "$(cat "$DATA_DIR/notified-version" 2>/dev/null)" != "$after" ]; then
+                    offer_restart "$after"
+                    printf '%s\n' "$after" >"$DATA_DIR/notified-version"
+                fi
             fi
             return 0
         fi
@@ -675,6 +759,11 @@ cmd_doctor() {
         local ver
         ver=$(box_version)
         if [ -n "$ver" ]; then pass "Claude Desktop $ver installed"; else fail "claude-desktop is not installed in it (run: $PROG install)"; fi
+        if app_outdated; then
+            warn "the open Claude Desktop is older than the installed one: run '$PROG restart' to use the update"
+        elif app_running; then
+            pass "the open app is the installed version"
+        fi
         if in_box sh -c 'ldd /usr/lib/claude-desktop/claude-desktop 2>/dev/null | grep -q "not found"'; then
             fail "some libraries of the app are missing in the container (try: $PROG install, without --minimal)"
         else
@@ -755,6 +844,8 @@ main() {
     case "$cmd" in
         install)             cmd_install "$@" ;;
         update)              cmd_update "$@" ;;
+        restart)             cmd_restart "$@" ;;
+        notify-restart)      cmd_notify_restart "$@" ;;   # internal: used by the update notification
         status)              cmd_status "$@" ;;
         doctor)              cmd_doctor "$@" ;;
         enter)               cmd_enter "$@" ;;
