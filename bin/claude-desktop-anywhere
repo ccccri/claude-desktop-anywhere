@@ -99,6 +99,9 @@ Commands:
               app menu and set up automatic updates (default command).
   update      Update the container (Claude Desktop included) now.
   restart     Close Claude Desktop and start it again (to use an update).
+  display     Show or set how the app draws its window: "display wayland" or
+              "display x11" (the default; try the other one if the window
+              borders glitch while you move or resize it).
   status      Show what is installed and when the next update runs.
   doctor      Check the setup and explain what looks wrong.
   enter       Open a shell inside the container.
@@ -184,7 +187,8 @@ parse_options() {
             --yes|-y)          YES=1; shift ;;
             --dry-run)         DRY_RUN=1; shift ;;
             -h|--help)         usage; exit 0 ;;
-            *)                 die "Unknown option: $1 (see: $PROG help)" ;;
+            -*)                die "Unknown option: $1 (see: $PROG help)" ;;
+            *)                 ARGS+=("$1"); shift ;;
         esac
     done
     case "$NAME" in
@@ -192,6 +196,7 @@ parse_options() {
     esac
 }
 CLAUDE_MD_REMOVE=0
+ARGS=()
 
 # --- Host checks --------------------------------------------------------------------
 engine_hint() {
@@ -363,11 +368,33 @@ customize_entry() {
     sed -e "/^\[Desktop Entry\]/,/^\[/{s|^Name=.*|Name=$name|;s|^GenericName=.*|GenericName=Claude Desktop in distrobox|;s|^Comment=.*|Comment=$desc|}" \
         -e "s| (on $NAME)\$||" \
         "$f" >"$tmp"
-    if [ "$WAYLAND" = 0 ]; then
-        sed -i -e '/--ozone-platform=/!s|^\(Exec=.* claude-desktop\) |\1 --ozone-platform=x11 |' "$tmp"
-    fi
+    set_display_flag "$tmp"
     cat "$tmp" >"$f"
     rm -f "$tmp"
+}
+
+# Puts --ozone-platform=x11 on the Exec lines of a .desktop file (or takes it off for --wayland).
+set_display_flag() {
+    sed -i -e 's| --ozone-platform=x11||' "$1"
+    if [ "$WAYLAND" = 0 ]; then
+        sed -i -e 's|^\(Exec=.* claude-desktop\) |\1 --ozone-platform=x11 |' "$1"
+    fi
+}
+
+cmd_display() {
+    parse_options "$@"
+    need_install
+    case "${ARGS[0]:-}" in
+        x11)     WAYLAND=0 ;;
+        wayland) WAYLAND=1 ;;
+        "")      say "The app runs as: $([ "$WAYLAND" = 1 ] && echo "native Wayland" || echo "X11 (XWayland)")"; return 0 ;;
+        *)       die "Usage: $PROG display [x11|wayland]" ;;
+    esac
+    local f="$APPS_DIR/$NAME-$APP_ID.desktop"
+    if [ -f "$f" ]; then set_display_flag "$f"; fi
+    save_config
+    if have update-desktop-database; then update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true; fi
+    ok "From the next start the app runs as $([ "$WAYLAND" = 1 ] && echo "native Wayland" || echo "X11 (XWayland)"). Quit it from its tray icon and open it again, or run: $PROG restart"
 }
 
 # A stale ~/.local/share/icons/hicolor/icon-theme.cache that predates the exported icon makes Qt and
@@ -845,6 +872,7 @@ main() {
         install)             cmd_install "$@" ;;
         update)              cmd_update "$@" ;;
         restart)             cmd_restart "$@" ;;
+        display)             cmd_display "$@" ;;
         notify-restart)      cmd_notify_restart "$@" ;;   # internal: used by the update notification
         status)              cmd_status "$@" ;;
         doctor)              cmd_doctor "$@" ;;

@@ -57,6 +57,7 @@ check "XWayland by default" grep -qF -- '--ozone-platform=x11' "$PROG"
 check "help lists the restart command" bash -c "'$PROG' help | grep -q '^  restart'"
 check "restart never kills by name (containers share one process list)" bash -c "! grep -qE 'pkill|killall' '$PROG'"
 check "restart only looks at this container's app" grep -qF 'ns/mnt' "$PROG"
+check "help lists the display command" bash -c "'$PROG' help | grep -q '^  display'"
 check "config is saved before the risky steps" bash -c "awk '/create_container\$/ {c=NR} /save_config  / && c && !s {s=NR} END {exit !(s && s>c)}' '$PROG'"
 
 # --- The pinned key fingerprint is what the docs say -----------------------------

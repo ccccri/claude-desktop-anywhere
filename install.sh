@@ -30,7 +30,7 @@ else
 fi
 
 case "${1:-}" in
-    install|update|restart|status|doctor|enter|claude-md|uninstall|help|version) cmd="$1"; shift ;;
+    install|update|restart|display|status|doctor|enter|claude-md|uninstall|help|version) cmd="$1"; shift ;;
     *) cmd="install" ;;
 esac
 bash "$root/bin/claude-desktop-anywhere" "$cmd" "$@"

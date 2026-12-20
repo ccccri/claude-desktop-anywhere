@@ -66,7 +66,7 @@ Nothing is installed on the host system itself: no `sudo`, no reboot, no layered
 | `--private-distrobox` | Use the private distrobox copy the installer fetches, even if your system has distrobox. |
 | `--no-claude-md` | Do not add the note to your Claude Code `CLAUDE.md` (see below). |
 | `--menu-name NAME` | Name of the menu entry (default `Claude`). |
-| `--wayland` | Run the app as a native Wayland client instead of through XWayland. |
+| `--wayland` | Run the app as a native Wayland client instead of through XWayland. Can be changed later with `claude-desktop-anywhere display wayland\|x11`. |
 | `--dry-run` | Show every step, change nothing. |
 | `--yes` | Do not ask for confirmation. |
 
@@ -78,6 +78,7 @@ After the install there is a `claude-desktop-anywhere` command in `~/.local/bin`
 claude-desktop-anywhere status      # versions, next update
 claude-desktop-anywhere update      # update now
 claude-desktop-anywhere restart     # close the app and start it again, to use an update
+claude-desktop-anywhere display     # show how the window is drawn; "display wayland" / "display x11" to switch
 claude-desktop-anywhere doctor      # check the setup and explain problems
 claude-desktop-anywhere enter       # a shell inside the container
 claude-desktop-anywhere claude-md   # add the CLAUDE.md note later (--remove to take it out)

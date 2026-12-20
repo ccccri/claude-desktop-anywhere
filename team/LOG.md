@@ -18,6 +18,12 @@ Be exact about "verified": say *tried for real*, *tested by the unit tests*, *by
 
 <!-- entries below -->
 
+## 2026-12-20 — claude — window glitches: investigation and `display` command
+**Request:** the window drifts slightly after being dragged/tiled and leaves artifacts behind it (X11 mode).
+**Found:** see KNOWLEDGE (Chromium's X11 client-side shadow extents with fractional scaling; not reproducible by scripted resizes on X11 or Wayland, so it is a live-drag problem). KWin also logged a few "Failed to allocate a graphics buffer for a swapchain" lines today (12 in the boot): cause unknown, may be related.
+**Done:** `display [x11|wayland]` command (switches the flag in the menu entry and the saved config); owner's box switched to native Wayland to test (Electron 45 is newer than when Wayland glitched on 12-10).
+**Verified:** *tried for real*: probes on both modes, flag switching on a copy of the real entry, install re-run on the owner's box. **Not verified:** whether live dragging is better in Wayland.
+
 ## 2026-12-18 — claude — self-management of the update: restart command and actionable notification
 **Request:** owner: the app says "update available" but clicking only opens the website; check the container, fix errors, make it manage itself better.
 **Found:** container and timer healthy (all runs OK). The app was simply one version behind: started 07:32, the timer's apt upgrade replaced the package at 07:34 (see KNOWLEDGE). Also `update-desktop-database` missing in the box (app logs an error every start).
